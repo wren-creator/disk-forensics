@@ -1,10 +1,10 @@
 """Analysis screen: walks the image and lists recoverable files. Runs in
 a background thread since a real pytsk3 walk over a large image is slow.
 
-core.analyzer is currently a stub (raises NotImplementedError), so the
-"analysis found files" path can't be exercised until that's implemented,
-this screen shows the honest unavailable message in that case rather
-than faking results.
+If core.analyzer can't make sense of the image (unrecognized filesystem,
+read errors) it raises rather than returning a partial/fake result, this
+screen shows that as an honest "unavailable" message instead of an empty
+table that looks like a clean scan.
 """
 from __future__ import annotations
 

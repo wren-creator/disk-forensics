@@ -30,7 +30,7 @@ core/
   writers.py    Pluggable image writer: RawWriter (done), E01Writer (stub)
   imager.py     Streaming read + inline SHA-256 + bad-sector zero-fill
   disk_enum.py  Windows WMI disk listing (Windows-only, see below)
-  analyzer.py   pytsk3 wrapper (stub)
+  analyzer.py   pytsk3 wrapper: walks live + deleted files, magic-byte typing
   report.py     Chain-of-custody HTML report generator
 tests/          pytest, run with `pytest`
 cases/          per-case output, gitignored, .gitkeep only
@@ -92,8 +92,14 @@ bytes wins.
       whoever has write access to `case.json`.
 - [ ] Hardware write-blocker detection/support, not just the OS
       `WriteProtect` registry flag.
-- [ ] `analyzer.py`: real pytsk3 implementation, walk the image and
+- [x] `analyzer.py`: real pytsk3 implementation, walk the image and
       classify recoverable files by magic bytes + deletion metadata.
+      Tested against a hand-built FAT12 image (`tests/test_analyzer.py`)
+      with a live file and a file deleted the way FAT actually does it
+      (0xE5 marker, freed FAT chain, entry/data left in place), still
+      needs a run against a real captured image, not just a synthetic
+      one, and `restore_screen.py` still can't pull bytes back out,
+      only metadata.
 - [ ] `disk_enum.py`: test against real WMI output on Windows (written
       against the API, not yet run on real hardware).
 - [x] Wire `gui/` screens up to PySide6 for real (disk select, confirm,
