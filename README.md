@@ -63,9 +63,29 @@ bytes wins.
 ## Roadmap
 
 - [ ] **E01Writer** — real Expert Witness Format support (compression,
-      embedded metadata/hash blocks). Needs a decision on the
-      `pyewf`/`libewf` dependency first (Windows build complexity,
-      licensing, maintenance health) before implementation.
+      embedded metadata/hash blocks).
+      **Dependency decision (2026-07-21): `pyewf`, opt-in only, not the
+      default.** Researched both candidates:
+        - `pyewf` (libyal/libewf): LGPL-3.0-or-later, Windows wheels are
+          published on PyPI (cp310–cp312, win32/amd64) so the build
+          complexity originally worried about isn't the blocker it
+          looked like. But libyal's own docs mark the Python bindings
+          "experimental"/"work in progress," and the latest PyPI
+          release is from May 2024, over two years stale.
+        - `pyaff4` (AFF4, Google/Schatz Forensic): ruled out for now,
+          write support is currently broken in the library per its own
+          issue tracker, a hard blocker regardless of format merits.
+          AFF4 is also less universally expected by courts/EnCase/FTK
+          than E01. Worth revisiting if/when write support is fixed
+          upstream.
+      Given this is a chain-of-custody tool, don't trust an
+      experimental/stale C-extension binding to write evidence images
+      by default. Plan: implement `E01Writer` against a pinned exact
+      `pyewf` wheel version (not floating latest), keep `RawWriter` as
+      the default/blessed path, and require a round-trip integrity test
+      (write known data → read back via pyewf → hash match) passing in
+      CI before `E01Writer` is offered as anything but opt-in/experimental
+      in the GUI.
 - [ ] Sign audit log entries / the seal with an investigator key (or
       TPM/DPAPI-backed key), a hash chain alone stops silent
       single-entry edits but not a full rewrite-and-recompute by
