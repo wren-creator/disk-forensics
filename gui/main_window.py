@@ -1,15 +1,21 @@
 """Shell window: holds the current Case in app state and refuses to show
 any other screen until a case is open. Screens take the Case as a
 dependency and write to it directly, none of them work standalone.
-
-Stub. Wiring this up to actual PySide6 widgets is the next pass, this
-just pins the shape so core/ has a caller to design against.
 """
 from __future__ import annotations
 
 from pathlib import Path
 
+from PySide6.QtWidgets import QMainWindow, QStackedWidget
+
 from core.case import Case
+from gui.analysis_screen import AnalysisScreen
+from gui.case_dashboard import CaseDashboard
+from gui.confirm_screen import ConfirmScreen
+from gui.disk_select_screen import DiskSelectScreen
+from gui.imaging_screen import ImagingScreen
+from gui.no_case_screen import NoCaseScreen
+from gui.restore_screen import RestoreScreen
 
 
 class AppState:
@@ -30,9 +36,56 @@ class AppState:
         return self.current_case
 
 
-# Screens, in workflow order. Each is a TODO PySide6 QWidget:
-#   disk_select_screen.py   -> list DiskInfo from core.disk_enum, pick one
-#   confirm_screen.py       -> case.confirm_read_only()
-#   imaging_screen.py       -> core.imager.image_device() in a QThread
-#   analysis_screen.py      -> core.analyzer.analyze_image() into a QTableView
-#   restore_screen.py       -> case.record_restore() per selected file
+class MainWindow(QMainWindow):
+    def __init__(self) -> None:
+        super().__init__()
+        self.setWindowTitle("Disk-Forensics")
+        self.resize(900, 600)
+
+        self.app_state = AppState()
+
+        self.stack = QStackedWidget()
+        self.setCentralWidget(self.stack)
+
+        self.no_case_screen = NoCaseScreen(self)
+        self.dashboard = CaseDashboard(self)
+        self.disk_select_screen = DiskSelectScreen(self)
+        self.confirm_screen = ConfirmScreen(self)
+        self.imaging_screen = ImagingScreen(self)
+        self.analysis_screen = AnalysisScreen(self)
+        self.restore_screen = RestoreScreen(self)
+
+        for screen in (
+            self.no_case_screen, self.dashboard, self.disk_select_screen, self.confirm_screen,
+            self.imaging_screen, self.analysis_screen, self.restore_screen,
+        ):
+            self.stack.addWidget(screen)
+
+        self.show_no_case()
+
+    def show_no_case(self) -> None:
+        self.stack.setCurrentWidget(self.no_case_screen)
+
+    def show_dashboard(self) -> None:
+        self.dashboard.refresh()
+        self.stack.setCurrentWidget(self.dashboard)
+
+    def show_disk_select(self) -> None:
+        self.disk_select_screen.refresh()
+        self.stack.setCurrentWidget(self.disk_select_screen)
+
+    def show_confirm_screen(self, evidence_id: str) -> None:
+        self.confirm_screen.set_evidence(evidence_id)
+        self.stack.setCurrentWidget(self.confirm_screen)
+
+    def show_imaging_screen(self, evidence_id: str) -> None:
+        self.imaging_screen.set_evidence(evidence_id)
+        self.stack.setCurrentWidget(self.imaging_screen)
+
+    def show_analysis_screen(self, evidence_id: str) -> None:
+        self.analysis_screen.set_evidence(evidence_id)
+        self.stack.setCurrentWidget(self.analysis_screen)
+
+    def show_restore_screen(self, evidence_id: str, results) -> None:
+        self.restore_screen.set_evidence(evidence_id, results)
+        self.stack.setCurrentWidget(self.restore_screen)
