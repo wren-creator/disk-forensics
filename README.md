@@ -24,7 +24,7 @@ not just by disabling GUI buttons.
 ## Layout
 
 ```
-gui/            PySide6 screens (stubs for now, see gui/main_window.py)
+gui/            PySide6 screens, wired to core/case.py, see gui/main_window.py
 core/
   case.py       Case model: hash-chained audit log, gated methods, seal on close
   writers.py    Pluggable image writer: RawWriter (done), E01Writer (stub)
@@ -96,8 +96,10 @@ bytes wins.
       classify recoverable files by magic bytes + deletion metadata.
 - [ ] `disk_enum.py`: test against real WMI output on Windows (written
       against the API, not yet run on real hardware).
-- [ ] Wire `gui/` screens up to PySide6 for real (disk select, confirm,
-      imaging progress, analysis table, restore).
+- [x] Wire `gui/` screens up to PySide6 for real (disk select, confirm,
+      imaging progress, analysis table, restore). Smoke-tested
+      (`tests/test_gui_smoke.py`), still needs a real device to
+      exercise the imaging/analysis paths end to end.
 - [ ] PDF export for the chain-of-custody report, HTML only for now.
 
 ## Running tests
