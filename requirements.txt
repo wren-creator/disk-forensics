@@ -1,0 +1,4 @@
+PySide6
+wmi; sys_platform == "win32"
+pytsk3
+pytest

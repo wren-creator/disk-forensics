@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Real evidence never belongs in version control
+cases/*
+!cases/.gitkeep
+seals/
+*.dd
+*.E01
