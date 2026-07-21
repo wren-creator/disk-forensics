@@ -26,6 +26,11 @@ MAGIC_SIGNATURES: list[tuple[bytes, str]] = [
 ]
 
 
+# Chunk size for extract_file's streaming read, independent of the
+# classification-only MAX_READ_BYTES cap above.
+EXTRACT_CHUNK_SIZE = 4 * 1024 * 1024
+
+
 @dataclass
 class RecoveredFile:
     name: str
@@ -33,6 +38,7 @@ class RecoveredFile:
     size_bytes: int
     deleted_at: str | None
     recoverability: str     # "high" | "partial" | "overwritten"
+    inode: int               # TSK meta address, needed to reopen for extraction
 
 
 def classify_magic_bytes(header: bytes) -> str:
@@ -83,6 +89,14 @@ def _entry_to_recovered_file(f: "pytsk3.File", path: str) -> RecoveredFile | Non
         if ts:
             deleted_at = datetime.fromtimestamp(ts, tz=timezone.utc).isoformat()
 
+    # Known limitation: "high" means TSK could satisfy a read of the full
+    # declared size, not that every byte is verified original content.
+    # FAT's undelete path is best-effort contiguous-cluster recovery, if
+    # a deleted entry's size field is stale (should happen rarely, but
+    # possible after partial metadata reuse), TSK silently zero-pads past
+    # the real data rather than erroring, there's no signal at this layer
+    # to catch that. "overwritten" only fires when TSK can't produce any
+    # data at all for the declared size.
     if not is_deleted:
         recoverability = "high"
     elif size == 0:
@@ -100,6 +114,7 @@ def _entry_to_recovered_file(f: "pytsk3.File", path: str) -> RecoveredFile | Non
         size_bytes=size,
         deleted_at=deleted_at,
         recoverability=recoverability,
+        inode=meta.addr,
     )
 
 
@@ -151,3 +166,52 @@ def analyze_image(image_path: Path) -> list[RecoveredFile]:
     results: list[RecoveredFile] = []
     _walk_dir(root, "", results, seen_inodes=set())
     return results
+
+
+def extract_file(
+    image_path: Path,
+    inode: int,
+    dest_path: Path,
+    expected_size: int,
+    chunk_size: int = EXTRACT_CHUNK_SIZE,
+) -> int:
+    """Re-open image_path fresh and pull inode's bytes back out to
+    dest_path, streaming so a large file doesn't have to fit in memory.
+
+    Stops at the first chunk TSK can't produce data for, rather than
+    zero-filling like imager.py does, injecting zeros into a "recovered"
+    file would misrepresent its content. Returns bytes actually written:
+    0 if TSK has no data attribute to read at all (e.g. a corrupted or
+    synthetic inode). Note this is not a guarantee against silent
+    zero-padding, see the recoverability comment in
+    _entry_to_recovered_file, TSK's FAT undelete path can satisfy a read
+    of a stale declared size without ever raising, so a clean return here
+    isn't proof every byte is original content. A zero-byte result
+    deletes dest_path rather than leaving an empty file that could be
+    mistaken for a genuinely empty source file.
+    """
+    img = pytsk3.Img_Info(str(image_path))
+    try:
+        fs = pytsk3.FS_Info(img)
+        f = fs.open_meta(inode=inode)
+    except OSError as e:
+        raise ValueError(f"Cannot reopen inode {inode} in {image_path}: {e}") from e
+
+    dest_path.parent.mkdir(parents=True, exist_ok=True)
+    bytes_written = 0
+    with open(dest_path, "wb") as out:
+        while bytes_written < expected_size:
+            length = min(chunk_size, expected_size - bytes_written)
+            try:
+                chunk = f.read_random(bytes_written, length)
+            except OSError:
+                break
+            if not chunk:
+                break
+            out.write(chunk)
+            bytes_written += len(chunk)
+
+    if bytes_written == 0:
+        dest_path.unlink(missing_ok=True)
+
+    return bytes_written

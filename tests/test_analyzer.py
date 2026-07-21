@@ -12,8 +12,9 @@ import struct
 from pathlib import Path
 
 import pytest
+import pytsk3
 
-from core.analyzer import RecoveredFile, analyze_image, classify_magic_bytes
+from core.analyzer import RecoveredFile, analyze_image, classify_magic_bytes, extract_file
 
 SECTOR = 512
 RESERVED_SECTORS = 1
@@ -155,3 +156,49 @@ def test_analyze_image_rejects_non_filesystem_image(tmp_path):
 
     with pytest.raises(ValueError):
         analyze_image(junk_path)
+
+
+def test_extract_file_recovers_live_file_bytes(fat12_image, tmp_path):
+    results = analyze_image(fat12_image)
+    live = next(r for r in results if r.name == "LIVE.TXT")
+
+    dest = tmp_path / "restored" / "LIVE.TXT"
+    written = extract_file(fat12_image, live.inode, dest, live.size_bytes)
+
+    assert written == len(LIVE_CONTENT)
+    assert dest.read_bytes() == LIVE_CONTENT
+
+
+def test_extract_file_recovers_deleted_file_bytes(fat12_image, tmp_path):
+    results = analyze_image(fat12_image)
+    deleted = next(r for r in results if r.name == "_ELETED.TXT")
+
+    dest = tmp_path / "restored" / "recovered.txt"
+    written = extract_file(fat12_image, deleted.inode, dest, deleted.size_bytes)
+
+    assert written == len(DELETED_CONTENT)
+    assert dest.read_bytes() == DELETED_CONTENT
+
+
+def test_extract_file_returns_zero_and_removes_file_when_unrecoverable(fat12_image, tmp_path):
+    # TSK's FAT undelete is best-effort contiguous-cluster recovery: a
+    # deleted entry with a stale/oversized declared size doesn't error,
+    # it silently zero-pads past the real data (verified empirically,
+    # this is the reason recoverability="high" from analyze_image means
+    # "TSK could satisfy the read," not "verified byte-for-byte
+    # accurate"). To exercise extract_file's actual OSError path, target
+    # $OrphanFiles instead: a real inode TSK synthesizes for every FAT
+    # image with no readable data attribute at all.
+    img = pytsk3.Img_Info(str(fat12_image))
+    fs = pytsk3.FS_Info(img)
+    root = fs.open_dir(path="/")
+    orphan_inode = next(
+        f.info.meta.addr for f in root
+        if f.info.meta is not None and f.info.name.name == b"$OrphanFiles"
+    )
+
+    dest = tmp_path / "restored" / "recovered.txt"
+    written = extract_file(fat12_image, orphan_inode, dest, expected_size=100)
+
+    assert written == 0
+    assert not dest.exists()

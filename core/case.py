@@ -182,11 +182,15 @@ class Case:
         self._append_audit("ANALYSIS_RUN", f"{evidence_id}, {file_count} files found")
         self._save()
 
-    def record_restore(self, evidence_id: str, filename: str, dest: str, restored_by: str) -> None:
+    def record_restore(self, evidence_id: str, filename: str, dest: str, restored_by: str,
+                        bytes_recovered: int | None = None, bytes_expected: int | None = None) -> None:
         item = self._find_evidence(evidence_id)
         if not item["imaging_completed_at"]:
             raise WorkflowError(f"{evidence_id}: cannot restore before imaging is complete")
-        self._append_audit("FILE_RESTORED", f"{evidence_id}, {filename} -> {dest}, by={restored_by}")
+        detail = f"{evidence_id}, {filename} -> {dest}, by={restored_by}"
+        if bytes_recovered is not None and bytes_expected is not None:
+            detail += f", bytes_recovered={bytes_recovered}/{bytes_expected}"
+        self._append_audit("FILE_RESTORED", detail)
         self._save()
 
     # ---------- seal / close ----------

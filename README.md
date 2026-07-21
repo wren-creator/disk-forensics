@@ -98,8 +98,19 @@ bytes wins.
       with a live file and a file deleted the way FAT actually does it
       (0xE5 marker, freed FAT chain, entry/data left in place), still
       needs a run against a real captured image, not just a synthetic
-      one, and `restore_screen.py` still can't pull bytes back out,
-      only metadata.
+      one.
+      **Known limitation:** `recoverability="high"` means TSK could
+      satisfy a read of the declared size, not that every byte is
+      verified original content. FAT's undelete path assumes contiguous
+      cluster allocation, if a deleted entry's size field is stale, TSK
+      silently zero-pads past the real data rather than erroring, no
+      signal exists at this layer to catch that.
+- [x] `restore_screen.py`: pull actual bytes back out via
+      `analyzer.extract_file()`, not just log the intent to restore.
+      Runs in a background thread like imaging/analysis, logs bytes
+      recovered vs. expected on every attempt, including failed ones,
+      to `case.record_restore()`, and never zero-fills a partial file
+      (that would misrepresent recovered content).
 - [ ] `disk_enum.py`: test against real WMI output on Windows (written
       against the API, not yet run on real hardware).
 - [x] Wire `gui/` screens up to PySide6 for real (disk select, confirm,
