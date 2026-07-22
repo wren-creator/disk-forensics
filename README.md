@@ -27,7 +27,8 @@ not just by disabling GUI buttons.
 gui/            PySide6 screens, wired to core/case.py, see gui/main_window.py
 core/
   case.py       Case model: hash-chained audit log, gated methods, seal on close
-  writers.py    Pluggable image writer: RawWriter (done), E01Writer (stub)
+  writers.py    Pluggable image writer: RawWriter (default), E01Writer
+                (opt-in, needs ewfacquirestream on PATH)
   imager.py     Streaming read + inline SHA-256 + bad-sector zero-fill
   disk_enum.py  Windows WMI disk listing (Windows-only, see below)
   analyzer.py   pytsk3 wrapper: walks live + deleted files, magic-byte typing
@@ -62,30 +63,45 @@ bytes wins.
 
 ## Roadmap
 
-- [ ] **E01Writer** — real Expert Witness Format support (compression,
-      embedded metadata/hash blocks).
-      **Dependency decision (2026-07-21): `pyewf`, opt-in only, not the
-      default.** Researched both candidates:
-        - `pyewf` (libyal/libewf): LGPL-3.0-or-later, Windows wheels are
-          published on PyPI (cp310–cp312, win32/amd64) so the build
-          complexity originally worried about isn't the blocker it
-          looked like. But libyal's own docs mark the Python bindings
-          "experimental"/"work in progress," and the latest PyPI
-          release is from May 2024, over two years stale.
-        - `pyaff4` (AFF4, Google/Schatz Forensic): ruled out for now,
-          write support is currently broken in the library per its own
-          issue tracker, a hard blocker regardless of format merits.
-          AFF4 is also less universally expected by courts/EnCase/FTK
-          than E01. Worth revisiting if/when write support is fixed
-          upstream.
-      Given this is a chain-of-custody tool, don't trust an
-      experimental/stale C-extension binding to write evidence images
-      by default. Plan: implement `E01Writer` against a pinned exact
-      `pyewf` wheel version (not floating latest), keep `RawWriter` as
-      the default/blessed path, and require a round-trip integrity test
-      (write known data → read back via pyewf → hash match) passing in
-      CI before `E01Writer` is offered as anything but opt-in/experimental
-      in the GUI.
+- [x] **E01Writer** — real Expert Witness Format support (compression,
+      embedded metadata/hash blocks). Implemented in `core/writers.py`.
+      **Dependency decision revised (2026-07-22): `ewfacquirestream`
+      subprocess, not `pyewf` in-process bindings.** The 2026-07-21 plan
+      below called for `pyewf`. Attempting the implementation found a
+      concrete blocker: `pyewf` (`libewf-python` on PyPI, version
+      20240506) does build via plain `pip install` on macOS/arm64,
+      contrary to what the original research assumed (it only found
+      published Windows wheels), but the resulting build has write
+      support disabled, a zlib linkage issue buried in its own nested
+      autotools build. Root-causing that turned into a rabbit hole in a
+      third-party library's build system, not this project, so instead
+      `E01Writer` shells out to `ewfacquirestream`, the same
+      libyal/libewf project's CLI tool, reads bytes from stdin and
+      writes real E01 output, a properly-linked binary (`brew install
+      libewf` on macOS; libewf also publishes Windows binaries via
+      GitHub releases). pyewf's *read* path works fine on this Mac, so
+      it's still used read-only to verify the round trip.
+      **Round-trip integrity test passing:** `tests/test_writers.py`
+      writes known data through `E01Writer`, including as a drop-in for
+      the real `image_device()` pipeline, reads it back via pyewf, and
+      checks the hash matches. Tests skip (not fail) when
+      `ewfacquirestream` or `pyewf` isn't available, so the main suite
+      doesn't require either to pass.
+      **Still open:** `RawWriter` stays the default/blessed path,
+      `E01Writer` isn't wired into the GUI yet (`imaging_screen.py` has
+      no format picker), that's the remaining step before offering it as
+      opt-in/experimental there. Original 2026-07-21 research on
+      candidates (`pyewf` vs. `pyaff4`) kept below for context:
+        - `pyewf` (libyal/libewf): LGPL-3.0-or-later. libyal's own docs
+          mark the Python bindings "experimental"/"work in progress,"
+          and the latest PyPI release is from May 2024, over two years
+          stale, still true, and now confirmed to have a broken write
+          path on at least one real platform.
+        - `pyaff4` (AFF4, Google/Schatz Forensic): ruled out, write
+          support is currently broken in the library per its own issue
+          tracker, a hard blocker regardless of format merits. AFF4 is
+          also less universally expected by courts/EnCase/FTK than E01.
+          Worth revisiting if/when write support is fixed upstream.
 - [ ] Sign audit log entries / the seal with an investigator key (or
       TPM/DPAPI-backed key), a hash chain alone stops silent
       single-entry edits but not a full rewrite-and-recompute by
@@ -125,3 +141,9 @@ bytes wins.
 pip install -r requirements.txt
 pytest
 ```
+
+`tests/test_writers.py` (E01Writer) needs two things not in
+`requirements.txt` since they're opt-in, not default: `ewfacquirestream`
+on PATH (`brew install libewf` on macOS) and `pip install
+libewf-python==20240506` (imports as `pyewf`, used read-only to verify
+the round trip). Without them those tests skip, not fail.
