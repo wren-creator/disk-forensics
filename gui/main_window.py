@@ -27,12 +27,14 @@ class AppState:
             raise RuntimeError("No case open, every screen requires an open Case")
         return self.current_case
 
-    def open_new_case(self, base_dir: Path, case_name: str, investigator: str) -> Case:
-        self.current_case = Case.create_new(base_dir, case_name, investigator)
+    def open_new_case(self, base_dir: Path, case_name: str, investigator: str,
+                       private_key_path: Path | None = None) -> Case:
+        self.current_case = Case.create_new(base_dir, case_name, investigator,
+                                             private_key_path=private_key_path)
         return self.current_case
 
-    def open_existing_case(self, case_dir: Path) -> Case:
-        self.current_case = Case.load(case_dir)
+    def open_existing_case(self, case_dir: Path, private_key_path: Path | None = None) -> Case:
+        self.current_case = Case.load(case_dir, private_key_path=private_key_path)
         return self.current_case
 
 

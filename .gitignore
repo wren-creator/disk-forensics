@@ -9,3 +9,8 @@ cases/*
 seals/
 *.dd
 *.E01
+
+# Investigator private keys never belong in version control either
+keys/*
+!keys/.gitkeep
+*.key.pem

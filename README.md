@@ -37,6 +37,8 @@ core/
   report.py     Chain-of-custody HTML report generator
 tests/          pytest, run with `pytest`
 cases/          per-case output, gitignored, .gitkeep only
+keys/           investigator private keys, gitignored, .gitkeep only,
+                same reasoning as cases/, never belongs in version control
 ```
 
 ## Why Windows-native, not WSL
@@ -89,11 +91,13 @@ bytes wins.
       checks the hash matches. Tests skip (not fail) when
       `ewfacquirestream` or `pyewf` isn't available, so the main suite
       doesn't require either to pass.
-      **Still open:** `RawWriter` stays the default/blessed path,
-      `E01Writer` isn't wired into the GUI yet (`imaging_screen.py` has
-      no format picker), that's the remaining step before offering it as
-      opt-in/experimental there. Original 2026-07-21 research on
-      candidates (`pyewf` vs. `pyaff4`) kept below for context:
+      **GUI wiring done (2026-07-22):** `imaging_screen.py` now has a
+      format picker, Raw (.dd) selected by default, E01 available but
+      labeled "experimental" and only enabled when
+      `E01Writer.is_available()` finds `ewfacquirestream` on PATH.
+      `RawWriter` stays the default/blessed path either way. Original
+      2026-07-21 research on candidates (`pyewf` vs. `pyaff4`) kept
+      below for context:
         - `pyewf` (libyal/libewf): LGPL-3.0-or-later. libyal's own docs
           mark the Python bindings "experimental"/"work in progress,"
           and the latest PyPI release is from May 2024, over two years
@@ -122,10 +126,15 @@ bytes wins.
       *and* a copy of the investigator's key file, still a real
       improvement over a hash chain alone, but not the full hardware-
       backed protection the original roadmap line named as an option.
-      **Still open:** no GUI wiring yet, `no_case_screen.py` doesn't
-      offer generating or selecting an investigator key when a case is
-      created, so signing is currently a core-library capability only,
-      reachable from Python, not from the app.
+      **GUI wiring done (2026-07-22):** `no_case_screen.py` offers
+      signing when creating a new case, reuse an existing key (an
+      investigator's key persists across cases) or generate a new one,
+      shown once with a "back this up, it's not stored in the case
+      folder" message. Opening an already-signed case prompts for the
+      key too, skip it and the case still opens and verifies read-only
+      (only the public key, embedded in `case.json`, is needed for
+      that), it just can't accept new entries until reopened with the
+      key. The dashboard header shows `Signed: yes/no`.
 - [ ] Hardware write-blocker detection/support, not just the OS
       `WriteProtect` registry flag.
 - [ ] Hardware write-blocker detection/support, not just the OS

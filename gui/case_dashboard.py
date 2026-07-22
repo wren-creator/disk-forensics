@@ -47,8 +47,10 @@ class CaseDashboard(QWidget):
     def refresh(self) -> None:
         case = self.window.app_state.require_case()
         d = case.data
+        signed = "yes" if d.get("investigator_public_key") else "no"
         self.header.setText(
-            f"<h3>{d['case_id']}</h3>Investigator: {d['investigator']}<br>Created: {d['created_at']}"
+            f"<h3>{d['case_id']}</h3>Investigator: {d['investigator']}<br>"
+            f"Created: {d['created_at']}<br>Signed: {signed}"
         )
 
         items = d["evidence_items"]
