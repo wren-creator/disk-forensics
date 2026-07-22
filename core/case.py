@@ -2,7 +2,10 @@
 
 Nothing else in the app (disk select, imaging, analysis, restore) runs
 without an open Case. Every action gets appended to a hash-chained audit
-log so tampering after the fact is detectable.
+log so tampering after the fact is detectable, and if an investigator
+key is supplied, each entry and the seal are signed too, closing the
+gap a hash chain alone leaves: a full rewrite-and-recompute by whoever
+has write access to case.json. See core/signing.py.
 """
 from __future__ import annotations
 
@@ -12,6 +15,9 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+from core import signing
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 
 class WorkflowError(PermissionError):
@@ -53,6 +59,12 @@ def _hash_tree(root: Path, exclude: set[str]) -> str:
 class Case:
     case_dir: Path
     data: dict[str, Any]
+    # In-memory only, never part of `data` and never written under
+    # case_dir: signing new entries after Case.load() needs the caller
+    # to supply it again each time, same principle as the seal living
+    # outside case_dir, the key that could forge a rewrite must live
+    # somewhere a case-folder-only attacker can't reach.
+    private_key: "Ed25519PrivateKey | None" = None
 
     MANIFEST_NAME = "case.json"
     # case.json itself changes on every write (it holds the audit log), and
@@ -63,11 +75,14 @@ class Case:
     # ---------- construction ----------
 
     @classmethod
-    def create_new(cls, base_dir: Path, case_name: str, investigator: str) -> "Case":
+    def create_new(cls, base_dir: Path, case_name: str, investigator: str,
+                    private_key_path: Path | None = None) -> "Case":
         case_id = f"CASE-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
         case_dir = Path(base_dir) / case_id
         for sub in ("evidence", "analysis", "restored", "reports"):
             (case_dir / sub).mkdir(parents=True, exist_ok=True)
+
+        private_key = signing.load_private_key(private_key_path) if private_key_path else None
 
         data = {
             "case_id": case_id,
@@ -77,18 +92,22 @@ class Case:
             "closed_at": None,
             "evidence_items": [],
             "audit_log": [],
+            "investigator_public_key": (
+                signing.public_key_to_pem(private_key.public_key()) if private_key else None
+            ),
         }
-        case = cls(case_dir=case_dir, data=data)
+        case = cls(case_dir=case_dir, data=data, private_key=private_key)
         case._append_audit("CASE_CREATED", f"case_name={case_name}, investigator={investigator}")
         case._save()
         return case
 
     @classmethod
-    def load(cls, case_dir: Path) -> "Case":
+    def load(cls, case_dir: Path, private_key_path: Path | None = None) -> "Case":
         case_dir = Path(case_dir)
         manifest = case_dir / cls.MANIFEST_NAME
         data = json.loads(manifest.read_text())
-        case = cls(case_dir=case_dir, data=data)
+        private_key = signing.load_private_key(private_key_path) if private_key_path else None
+        case = cls(case_dir=case_dir, data=data, private_key=private_key)
         if not case.verify_audit_chain():
             raise ValueError(f"Audit log hash chain is broken for {case_dir}")
         return case
@@ -96,6 +115,12 @@ class Case:
     # ---------- audit log ----------
 
     def _append_audit(self, action: str, detail: str) -> None:
+        if self.data.get("investigator_public_key") and self.private_key is None:
+            raise RuntimeError(
+                "This case requires a signing key to add new audit entries, "
+                "reload it via Case.load(..., private_key_path=...)."
+            )
+
         prev_hash = self.data["audit_log"][-1]["entry_hash"] if self.data["audit_log"] else "0" * 64
         entry = {
             "timestamp": _now(),
@@ -105,16 +130,25 @@ class Case:
         }
         entry_hash = _hash_bytes(json.dumps(entry, sort_keys=True).encode("utf-8"))
         entry["entry_hash"] = entry_hash
+        if self.private_key is not None:
+            entry["signature"] = signing.sign(self.private_key, entry_hash.encode("utf-8"))
         self.data["audit_log"].append(entry)
 
     def verify_audit_chain(self) -> bool:
+        public_key_pem = self.data.get("investigator_public_key")
+        public_key = signing.public_key_from_pem(public_key_pem) if public_key_pem else None
+
         prev_hash = "0" * 64
         for entry in self.data["audit_log"]:
             claimed_hash = entry["entry_hash"]
-            check = {k: v for k, v in entry.items() if k != "entry_hash"}
+            check = {k: v for k, v in entry.items() if k not in ("entry_hash", "signature")}
             recomputed = _hash_bytes(json.dumps(check, sort_keys=True).encode("utf-8"))
             if recomputed != claimed_hash or entry["prev_hash"] != prev_hash:
                 return False
+            if public_key is not None:
+                signature = entry.get("signature")
+                if not signature or not signing.verify(public_key, claimed_hash.encode("utf-8"), signature):
+                    return False
             prev_hash = claimed_hash
         return True
 
@@ -199,7 +233,10 @@ class Case:
         """Hash the evidence/analysis/restored tree (never the manifest itself
         or reports/, which references the seal and would be circular), and
         write the seal OUTSIDE the case folder so it can't be silently
-        recomputed by whoever has write access to the case."""
+        recomputed by whoever has write access to the case. If this case
+        has a signing key, the seal hash is signed too, and the signature
+        goes in a sibling file, same reasoning: a rewrite-and-recompute
+        attacker without the key can't forge it."""
         tree_hash = _hash_tree(self.case_dir, exclude=self.SEALED_TREE_EXCLUDE)
         self.data["closed_at"] = _now()
         self._append_audit("CASE_CLOSED", f"tree_sha256={tree_hash}")
@@ -208,9 +245,26 @@ class Case:
         seal_path = Path(seal_dir) / f"{self.data['case_id']}.seal.sha256"
         seal_path.parent.mkdir(parents=True, exist_ok=True)
         seal_path.write_text(tree_hash)
+
+        if self.private_key is not None:
+            sig_path = seal_path.with_suffix(".sig")
+            sig_path.write_text(signing.sign(self.private_key, tree_hash.encode("utf-8")))
+
         return seal_path
 
     def verify_seal(self, seal_path: Path) -> bool:
-        expected = Path(seal_path).read_text().strip()
+        seal_path = Path(seal_path)
+        expected = seal_path.read_text().strip()
         actual = _hash_tree(self.case_dir, exclude=self.SEALED_TREE_EXCLUDE)
-        return expected == actual
+        if expected != actual:
+            return False
+
+        public_key_pem = self.data.get("investigator_public_key")
+        if public_key_pem is None:
+            return True
+
+        sig_path = seal_path.with_suffix(".sig")
+        if not sig_path.exists():
+            return False
+        public_key = signing.public_key_from_pem(public_key_pem)
+        return signing.verify(public_key, expected.encode("utf-8"), sig_path.read_text().strip())

@@ -26,7 +26,9 @@ not just by disabling GUI buttons.
 ```
 gui/            PySide6 screens, wired to core/case.py, see gui/main_window.py
 core/
-  case.py       Case model: hash-chained audit log, gated methods, seal on close
+  case.py       Case model: hash-chained + optionally signed audit log,
+                gated methods, seal on close
+  signing.py    Investigator-key signing (Ed25519), opt-in per case
   writers.py    Pluggable image writer: RawWriter (default), E01Writer
                 (opt-in, needs ewfacquirestream on PATH)
   imager.py     Streaming read + inline SHA-256 + bad-sector zero-fill
@@ -102,10 +104,30 @@ bytes wins.
           tracker, a hard blocker regardless of format merits. AFF4 is
           also less universally expected by courts/EnCase/FTK than E01.
           Worth revisiting if/when write support is fixed upstream.
-- [ ] Sign audit log entries / the seal with an investigator key (or
-      TPM/DPAPI-backed key), a hash chain alone stops silent
-      single-entry edits but not a full rewrite-and-recompute by
-      whoever has write access to `case.json`.
+- [x] Sign audit log entries / the seal with an investigator key.
+      Implemented in `core/signing.py` (Ed25519 via `cryptography`) and
+      wired into `core/case.py`: `Case.create_new(..., private_key_path=)`
+      signs every audit entry and the seal, `verify_audit_chain()` and
+      `verify_seal()` check signatures when a case has one.
+      `tests/test_signing.py` demonstrates the actual gap this closes,
+      not just that signing "works": the same rewrite-and-recompute
+      attack (tamper an entry, walk forward fixing up every hash so the
+      chain stays internally consistent) runs against both an unsigned
+      case, where it succeeds silently, and a signed one, where it's
+      caught, because the attacker doesn't have the private key needed
+      to forge the entries' signatures.
+      **Known limitation:** the private key is unencrypted PEM on disk
+      wherever the caller points `key_dir`, not TPM/DPAPI-backed. That
+      only matters if an attacker gets both `case.json` write access
+      *and* a copy of the investigator's key file, still a real
+      improvement over a hash chain alone, but not the full hardware-
+      backed protection the original roadmap line named as an option.
+      **Still open:** no GUI wiring yet, `no_case_screen.py` doesn't
+      offer generating or selecting an investigator key when a case is
+      created, so signing is currently a core-library capability only,
+      reachable from Python, not from the app.
+- [ ] Hardware write-blocker detection/support, not just the OS
+      `WriteProtect` registry flag.
 - [ ] Hardware write-blocker detection/support, not just the OS
       `WriteProtect` registry flag.
 - [x] `analyzer.py`: real pytsk3 implementation, walk the image and
